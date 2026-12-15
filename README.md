@@ -12,11 +12,12 @@
 | Item | Value |
 | :--- | :--- |
 | **Target** | Infinix Note 30 (`X6833B`, `MT6789`) |
-| **Donor** | Official OnePlus Nord CE 5 (`CPH2719`, MediaTek) |
-| **Android** | Android 16 (OxygenOS 16 Global / ColorOS 16 CN) |
+| **Donor** | Official OnePlus Nord CE 5 (`CPH2719_16.0.5.1301EX01`, Global) |
+| **Android** | Android 16 (OxygenOS 16 `V16.0.0`, SDK 36) |
 | **Base Vendor** | Stock XOS 14 (`VNDK 31`, Linux `5.10.209`) |
 | **Partitions** | `system` (+ `my_*`), `product`, `system_ext` |
 | **GApps** | Full Official GMS + Play Store included (`glo`/`eu`/`in`) |
+| **Status** | Live-verified on `X6833B` (`sys.boot_completed=1`, SELinux Enforcing, 120 Hz, 0–4095 backlight, Power sleep/wake, Wi-Fi, BT, 64MP+16MP Camera, Widevine DRM) |
 
 ---
 
