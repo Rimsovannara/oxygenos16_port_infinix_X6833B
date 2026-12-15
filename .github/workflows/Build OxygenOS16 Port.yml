@@ -157,7 +157,10 @@ jobs:
           fi
           echo "DONOR_VER=$VER" >> "$GITHUB_ENV"
           echo "Downloading official OPLUS OTA ($VER)..."
-          aria2c -x 16 -s 16 -k 1M --file-allocation=none --max-tries=5 --retry-wait=5 -d "$WORK_DIR" -o donor.zip "$URL"
+          aria2c -x 16 -s 16 -k 1M --file-allocation=none --max-tries=5 --retry-wait=5 \
+            --header="userId: oplus-ota|16002018" \
+            --header="User-Agent: okhttp/3.12.12" \
+            -d "$WORK_DIR" -o donor.zip "$URL"
           python3 -c "
           with open('$WORK_DIR/donor.zip','rb') as f:
               sig = f.read(4)
