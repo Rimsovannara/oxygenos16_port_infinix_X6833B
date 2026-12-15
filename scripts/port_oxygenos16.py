@@ -486,11 +486,29 @@ def patch_kernel510_init_shims(
         if "bpf" in rc.name.lower():
             txt = re.sub(r"^\s*critical\b.*$", "    # [X6833B-5.10] disabled critical", txt, flags=re.M)
             txt = re.sub(
+                r"^(\s*)exec_start\s+bpfloader\s*$",
+                r"\1# [X6833B-5.10] invoke non-overridden service so tethering APEX cannot trigger reboot,bpfloader-failed\n\1exec_start x6833b_bpfloader",
+                txt,
+                flags=re.M,
+            )
+            txt = re.sub(
                 r"^(\s*)wait_for_prop\s+bpf\.progs_loaded\s+1\s*$",
                 r"\1# [X6833B-5.10] non-blocking fallback on Linux 5.10\n\1setprop bpf.progs_loaded 1",
                 txt,
                 flags=re.M,
             )
+            if "service x6833b_bpfloader " not in txt and "exec_start x6833b_bpfloader" in txt:
+                txt = txt.rstrip() + (
+                    "\n\n# [X6833B-5.10] Run APEX netbpfload under a non-overridden name (no reboot_on_failure)\n"
+                    "service x6833b_bpfloader /apex/com.android.tethering/bin/netbpfload\n"
+                    "    disabled\n"
+                    "    capabilities CHOWN SYS_ADMIN NET_ADMIN\n"
+                    "    group root graphics network_stack net_admin net_bw_acct net_bw_stats net_raw system\n"
+                    "    user root\n"
+                    "    rlimit memlock 1073741824 1073741824\n"
+                    "    oneshot\n"
+                    "    updatable\n"
+                )
         if txt != orig:
             rc.write_text(txt, encoding="utf-8")
             patched_rcs.append(rc.relative_to(work_dir).as_posix())
@@ -593,14 +611,12 @@ def patch_selinux_mapping_31(work_dir: Path, repo_dir: Path, stats: dict) -> Non
             mp = se_dir / "mapping"
             mp.mkdir(parents=True, exist_ok=True)
             cil_p = mp / "31.0.cil"
-            if not cil_p.exists():
-                cil_p.write_text("", encoding="utf-8")
-                injected.append(f"{part}/etc/selinux/mapping/31.0.cil")
+            cil_p.write_text("", encoding="utf-8")
+            injected.append(f"{part}/etc/selinux/mapping/31.0.cil(emptied)")
             if part == "system_ext":
                 comp_p = mp / "31.0.compat.cil"
-                if not comp_p.exists():
-                    comp_p.write_text("", encoding="utf-8")
-                    injected.append(f"{part}/etc/selinux/mapping/31.0.compat.cil")
+                comp_p.write_text("", encoding="utf-8")
+                injected.append(f"{part}/etc/selinux/mapping/31.0.compat.cil(emptied)")
 
     log(f"SELinux 31.0 mapping check: injected={injected}")
     stats["selinux_mapping_31_injected"] = injected
@@ -926,10 +942,47 @@ def sanitize_selinux_contexts_and_rc(work_dir: Path, repo_dir: Path, stats: dict
                 write_lines(rc, out)
                 log(f"Removed {changed} undefined seclabel(s) in {rc.relative_to(work_dir).as_posix()}")
 
+    plat_fc = work_dir / "system" / "system" / "etc" / "selinux" / "plat_file_contexts"
+    added_socket_contexts: list[str] = []
+    if plat_fc.is_file():
+        known_fc_text = "\n".join(
+            cf.read_text(encoding="utf-8", errors="replace")
+            for cf in (
+                plat_fc,
+                work_dir / "system_ext" / "etc" / "selinux" / "system_ext_file_contexts",
+                work_dir / "product" / "etc" / "selinux" / "product_file_contexts",
+            )
+            if cf.is_file()
+        )
+        rc_sockets: set[str] = set()
+        for init_base in (
+            work_dir / "system" / "system" / "etc" / "init",
+            work_dir / "system_ext" / "etc" / "init",
+            work_dir / "product" / "etc" / "init",
+        ):
+            if not init_base.exists():
+                continue
+            for rc in sorted(init_base.rglob("*.rc")):
+                for ln in load_lines(rc):
+                    m_sock = re.match(r"^\s*socket\s+([A-Za-z0-9_.-]+)\s+", ln)
+                    if m_sock:
+                        rc_sockets.add(m_sock.group(1))
+        plat_fc_lines = load_lines(plat_fc)
+        for sock_name in sorted(rc_sockets):
+            sock_path = f"/dev/socket/{sock_name}"
+            if re.search(rf"^{re.escape(sock_path)}(?:\s|\()", known_fc_text, flags=re.M):
+                continue
+            plat_fc_lines.append(f"{sock_path}\tu:object_r:dnsproxyd_socket:s0")
+            added_socket_contexts.append(sock_name)
+        if added_socket_contexts:
+            write_lines(plat_fc, plat_fc_lines)
+            log(f"Added {len(added_socket_contexts)} missing init socket context(s) to plat_file_contexts: {added_socket_contexts}")
+
     stats["selinux_property_contexts_remapped"] = prop_remapped
     stats["selinux_seapp_contexts_remapped"] = seapp_remapped
     stats["selinux_other_contexts_remapped"] = other_ctx_remapped
     stats["rc_undefined_seclabels_removed"] = rc_seclabels_removed
+    stats["selinux_socket_contexts_added"] = added_socket_contexts
     return defined
 
 
