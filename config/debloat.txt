@@ -1,0 +1,40 @@
+# OxygenOS 15 Global (OnePlus Nord N30 SE CPH2605 / Android 15) -> X6833B Debloat List
+# Applied BEFORE merging my_* partitions into system/system/my_* to keep super well under 7.6 GiB.
+#
+# PRESERVES the full authentic OxygenOS 15 experience:
+#   - OnePlus Launcher, Shelf, Quick Settings, Lockscreen, Gallery, Notes, Weather, Files,
+#     Clock, Calculator, Recorder, Clone Phone, Games, Full Global Google Play / GMS & Languages
+#
+# REMOVES ONLY:
+#   - Preloaded removable third-party partner/sponsor APKs (del-app / preload)
+#   - Donor UWB / 5G hardware-specific overlays
+
+my_preload/del-app/*
+my_preload/app/*
+my_bigball/del-app/*
+my_stock/del-app/*
+my_region/del-app/*
+my_carrier/del-app/*
+my_heytap/del-app/*
+product/overlay/*Uwb*
+product/overlay/*uwb*
+product/overlay/*Udfps*
+product/overlay/*udfps*
+product/overlay/*Fod*
+system_ext/overlay/*Udfps*
+system_ext/overlay/*udfps*
+system_ext/overlay/*Fod*
+system/system/app/*Uwb*
+system_ext/app/*Uwb*
+system_ext/priv-app/*Uwb*
+product/app/Facebook*
+product/priv-app/Facebook*
+my_stock/app/Facebook*
+my_bigball/app/Facebook*
+my_bigball/app/TikTok*
+my_bigball/app/Amazon*
+my_bigball/app/Booking*
+my_bigball/app/LinkedIn*
+my_bigball/app/Netflix*
+my_bigball/app/Agoda*
+my_bigball/app/WPS*

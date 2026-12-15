@@ -1,0 +1,152 @@
+# Early boot hardware, Helio G99 (MT6789) True 120Hz performance, and ADB init config
+# for Official OxygenOS 16 / ColorOS 16 Port (Android 16) on Infinix Note 30 (X6833B)
+
+on early-init
+    write /dev/kmsg "OXYGENOS16_X6833B: early-init reached"
+    setprop ro.vendor.transsion.backlight_hal.optimization 1
+
+on init
+    write /dev/kmsg "OXYGENOS16_X6833B: init reached"
+    setprop ro.adb.secure 0
+    setprop ro.control_privapp_permissions log
+    setprop persist.logd.size 4M
+
+    # Disable MTK sf.cpupolicy so SurfaceFlinger can use Cortex-A76 BIG cores
+    setprop vendor.debug.sf.cpupolicy 0
+    setprop vendor.debug.sf.cpupolicy.upbound_uclamp_max_ll 1024
+
+    # True 120Hz (8.33ms period) SurfaceFlinger pacing + 2ms HWC min duration
+    setprop vendor.debug.sf.hwc.min.duration 2000000
+    setprop debug.sf.high_fps.hwc.min.duration 2000000
+    setprop debug.sf.hwc.min.duration 2000000
+    setprop debug.sf.late.app.duration 6800000
+    setprop debug.sf.late.sf.duration 5000000
+    setprop debug.sf.early.app.duration 7300000
+    setprop debug.sf.early.sf.duration 6000000
+    setprop debug.sf.earlyGl.app.duration 7300000
+    setprop debug.sf.earlyGl.sf.duration 7000000
+    setprop debug.sf.high_fps.early.app.duration 7300000
+    setprop debug.sf.high_fps.early.sf.duration 6000000
+    setprop debug.sf.high_fps.earlyGl.app.duration 7300000
+    setprop debug.sf.high_fps.earlyGl.sf.duration 7000000
+    setprop debug.sf.high_fps.late.app.duration 6800000
+    setprop debug.sf.high_fps.late.sf.duration 5000000
+    setprop debug.sf.default_idle_timer_ms 3000
+    setprop debug.sf.set_idle_timer_ms 3000
+    setprop debug.sf.disable_backpressure 0
+    setprop debug.sf.enable_gl_backpressure 1
+    setprop debug.hwui.initialize_gl_always 1
+
+    # Mali-G57 MC2 native Skia Vulkan HWUI + SkiaGL RenderEngine
+    setprop debug.hwui.renderer skiavk
+    setprop debug.renderengine.backend skiagl
+    setprop debug.renderengine.blur_algorithm kawase
+
+    # Enable USAP Zygote pre-fork pool + LITTLE-core dex2oat isolation
+    setprop dalvik.vm.usap_pool_enabled true
+    setprop dalvik.vm.usap_pool_size_max 3
+    setprop dalvik.vm.usap_pool_size_min 1
+    setprop dalvik.vm.usap_refill_threshold 1
+    setprop dalvik.vm.dex2oat64.enabled true
+    setprop dalvik.vm.dex2oat-threads 4
+    setprop dalvik.vm.background-dex2oat-threads 2
+    setprop dalvik.vm.boot-dex2oat-threads 4
+    setprop dalvik.vm.dex2oat-cpu-set 0,1,2,3,4,5
+    setprop dalvik.vm.background-dex2oat-cpu-set 0,1,2,3
+    setprop persist.dalvik.vm.dex2oat-threads 4
+
+    # Disable persistent background tracing & modem dump overhead
+    setprop persist.debug.perfetto.persistent_sysui_tracing_for_bugreport 0
+    setprop persist.traced.enable 0
+    setprop persist.debug.dalvik.vm.jdwp.enabled 0
+    setprop persist.vendor.mdlog.need_dump 0
+    setprop persist.vendor.MB.wifisalog 0
+
+on post-fs
+    write /dev/kmsg "OXYGENOS16_X6833B: post-fs reached"
+
+on post-fs-data
+    write /dev/kmsg "OXYGENOS16_X6833B: post-fs-data reached"
+    setprop persist.sys.usb.config mtp,adb
+    setprop sys.usb.config mtp,adb
+    start adbd
+
+on boot
+    write /dev/kmsg "OXYGENOS16_X6833B: boot trigger reached"
+    write /proc/sys/vm/swappiness 100
+    write /proc/sys/vm/watermark_scale_factor 20
+    write /proc/sys/vm/vfs_cache_pressure 50
+    write /proc/sys/kernel/sched_schedstats 0
+    start adbd
+
+on property:sys.boot_completed=1
+    setprop sys.x6833b.post_boot 1
+
+on property:sys.x6833b.post_boot=1
+    write /dev/kmsg "OXYGENOS16_X6833B: applying post-boot Helio G99 True 120Hz tuning"
+    write /proc/sys/vm/swappiness 100
+    write /proc/sys/vm/watermark_scale_factor 20
+    write /proc/sys/vm/vfs_cache_pressure 50
+    write /proc/sys/kernel/sched_schedstats 0
+    write /proc/sys/kernel/sched_latency_ns 6000000
+    write /proc/sys/kernel/sched_min_granularity_ns 1500000
+    write /proc/sys/kernel/sched_wakeup_granularity_ns 1000000
+    write /sys/devices/system/cpu/cpufreq/policy0/sugov_ext/down_rate_limit_us 20000
+    write /sys/devices/system/cpu/cpufreq/policy0/sugov_ext/up_rate_limit_us 500
+    write /sys/devices/system/cpu/cpufreq/policy6/sugov_ext/down_rate_limit_us 20000
+    write /sys/devices/system/cpu/cpufreq/policy6/sugov_ext/up_rate_limit_us 500
+    write /proc/sys/kernel/sched_util_clamp_min_rt_default 360
+    write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/display/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/touch/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/rt/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/display/cpu.uclamp.min 35
+    write /dev/cpuctl/foreground/cpu.uclamp.min 15
+    write /dev/cpuctl/background/cpu.uclamp.max 50
+    write /dev/cpuctl/system-background/cpu.uclamp.max 50
+    write /dev/cpuctl/dex2oat/cpu.uclamp.max 40
+    write /dev/cpuctl/background/cpu.shares 512
+    write /dev/cpuctl/system-background/cpu.shares 512
+    write /dev/cpuset/restricted/cpus 0-5
+    write /sys/block/sda/queue/scheduler none
+    write /sys/block/sdb/queue/scheduler none
+    write /sys/block/sdc/queue/scheduler none
+    write /sys/block/sda/queue/read_ahead_kb 128
+    write /sys/block/sdb/queue/read_ahead_kb 128
+    write /sys/block/sdc/queue/read_ahead_kb 128
+    write /sys/block/dm-0/queue/read_ahead_kb 128
+    write /sys/block/dm-1/queue/read_ahead_kb 128
+    write /sys/block/dm-2/queue/read_ahead_kb 128
+    write /sys/block/dm-3/queue/read_ahead_kb 128
+    write /sys/block/dm-4/queue/read_ahead_kb 128
+    write /sys/block/dm-5/queue/read_ahead_kb 128
+    write /sys/block/sda/queue/iostats 0
+    write /sys/block/sdb/queue/iostats 0
+    write /sys/block/sdc/queue/iostats 0
+    write /sys/block/dm-0/queue/iostats 0
+    write /sys/block/dm-1/queue/iostats 0
+    write /sys/block/dm-2/queue/iostats 0
+    write /sys/block/dm-3/queue/iostats 0
+    write /sys/block/dm-4/queue/iostats 0
+    write /sys/block/dm-5/queue/iostats 0
+    write /sys/kernel/ged/hal/loading_base_dvfs_step 12
+    write /sys/kernel/ged/hal/loading_window_size 4
+    write /sys/kernel/ged/hal/loading_stride_size 1
+    write /sys/kernel/ged/hal/dvfs_margin_value 150
+    write /sys/kernel/ged/hal/timer_base_dvfs_margin 65
+    write /sys/module/ged/parameters/g_fb_dvfs_threshold 50
+    write /sys/module/ged/parameters/gx_fb_dvfs_margin 65
+    write /sys/module/ged/parameters/ged_smart_boost 1
+    write /sys/kernel/fpsgo/fbt/boost_ta 1
+    write /sys/kernel/fpsgo/fbt/ultra_rescue 1
+    write /sys/kernel/fpsgo/fbt/thrm_temp_th 75
+    write /sys/kernel/fpsgo/fstb/adopt_low_fps 0
+    write /sys/kernel/fpsgo/fstb/margin_mode 2
+    setprop dalvik.vm.dex2oat64.enabled true
+    setprop dalvik.vm.dex2oat-threads 4
+    setprop dalvik.vm.background-dex2oat-threads 2
+    setprop dalvik.vm.boot-dex2oat-threads 4
+    setprop dalvik.vm.dex2oat-cpu-set 0,1,2,3,4,5
+    setprop dalvik.vm.background-dex2oat-cpu-set 0,1,2,3
+    setprop persist.dalvik.vm.dex2oat-threads 4

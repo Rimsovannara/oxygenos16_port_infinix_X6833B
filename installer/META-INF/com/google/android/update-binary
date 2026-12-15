@@ -1,0 +1,132 @@
+#!/sbin/sh
+# Dynamic-Partition Recovery Flasher for Official OxygenOS 16 / ColorOS 16 (Android 16) Port
+# Target: Infinix Note 30 (X6833B / mt6789) — Compatible with OrangeFox, PBRP, SHRP, TWRP
+
+OUTFD="$2"
+ZIPFILE="$3"
+
+ui_print() {
+    echo "ui_print $1" >&"$OUTFD"
+    echo "ui_print" >&"$OUTFD"
+}
+
+set_progress() {
+    echo "set_progress $1" >&"$OUTFD"
+}
+
+abort() {
+    ui_print " "
+    ui_print "ERROR: $1"
+    ui_print "Aborting safely — your recovery & stock vendor were NOT modified."
+    exit 1
+}
+
+ui_print "================================================"
+ui_print "  Official OxygenOS 16 / ColorOS 16 (A16) Port"
+ui_print "  Target : Infinix Note 30 (X6833B / mt6789)"
+ui_print "  Donor  : OnePlus Nord CE 5 (CPH2719 / MTK)"
+ui_print "================================================"
+set_progress 0.05
+
+DEV="$(getprop ro.product.device)"
+DEV_SYS="$(getprop ro.product.system.device)"
+DEV_PROP="$(getprop ro.build.product)"
+case "${DEV} ${DEV_SYS} ${DEV_PROP}" in
+    *X6833B*|*x6833b*)
+        ui_print "- Device verified: ${DEV:-$DEV_SYS}"
+        ;;
+    *)
+        abort "Unsupported device (${DEV} / ${DEV_SYS}). Expected Infinix-X6833B!"
+        ;;
+esac
+
+SLOT="$(getprop ro.boot.slot_suffix)"
+if [ -z "$SLOT" ]; then
+    SLOT="_a"
+fi
+ui_print "- Active A/B slot: ${SLOT}"
+
+LPTOOLS="$(command -v lptools || command -v lptools_static || true)"
+GUNZIP_BIN="$(command -v gunzip || command -v pigz || command -v gzip || true)"
+[ -n "$LPTOOLS" ] || abort "lptools binary not found in recovery! Use OrangeFox, PBRP, SHRP, or TWRP."
+[ -n "$GUNZIP_BIN" ] || abort "gunzip/gzip binary not found in recovery!"
+
+TMPDIR="/tmp/oxygenos16_port"
+rm -rf "$TMPDIR"
+mkdir -p "$TMPDIR"
+unzip -o "$ZIPFILE" "images/partitions.env" -d "$TMPDIR" >/dev/null 2>&1 || abort "Missing images/partitions.env in ZIP!"
+. "$TMPDIR/images/partitions.env"
+
+ui_print "- Port image sizes (uncompressed EROFS):"
+ui_print "    system     : $((SYSTEM_SIZE / 1048576)) MiB (${SYSTEM_SIZE} B)"
+ui_print "    product    : $((PRODUCT_SIZE / 1048576)) MiB (${PRODUCT_SIZE} B)"
+ui_print "    system_ext : $((SYSTEM_EXT_SIZE / 1048576)) MiB (${SYSTEM_EXT_SIZE} B)"
+set_progress 0.12
+
+for mp in /system_root /system /product /system_ext; do
+    umount -lf "$mp" >/dev/null 2>&1 || true
+done
+
+for p in system product system_ext; do
+    "$LPTOOLS" unmap "${p}${SLOT}" >/dev/null 2>&1 || true
+done
+for p in system product system_ext; do
+    "$LPTOOLS" resize "${p}${SLOT}" 0 >/dev/null 2>&1 || true
+done
+
+resize_and_map() {
+    local pname="$1"
+    local psize="$2"
+    local full="${pname}${SLOT}"
+    ui_print "  * Resizing ${full} -> ${psize} bytes..."
+    "$LPTOOLS" resize "$full" "$psize" || abort "lptools resize failed for ${full} (${psize} B). Check super free space!"
+    "$LPTOOLS" map "$full" || abort "lptools map failed for ${full}!"
+}
+
+resize_and_map "system" "$SYSTEM_SIZE"
+resize_and_map "product" "$PRODUCT_SIZE"
+resize_and_map "system_ext" "$SYSTEM_EXT_SIZE"
+set_progress 0.25
+
+flash_part() {
+    local pname="$1"
+    local prog="$2"
+    local blk="/dev/block/mapper/${pname}${SLOT}"
+    [ -e "$blk" ] || abort "Mapped block device missing: ${blk}"
+    ui_print "- Flashing ${pname}${SLOT} (streaming gunzip -> ${blk})..."
+    unzip -p "$ZIPFILE" "images/${pname}.img.gz" | "$GUNZIP_BIN" -dc > "$blk" || abort "Failed flashing ${pname}${SLOT}!"
+    sync
+    set_progress "$prog"
+}
+
+flash_part "system" 0.55
+flash_part "product" 0.80
+flash_part "system_ext" 0.92
+
+VBMETA_DEV="/dev/block/by-name/vbmeta${SLOT}"
+if [ -e "$VBMETA_DEV" ]; then
+    mkdir -p /sdcard/Download >/dev/null 2>&1 || true
+    BACKUP_VB="/sdcard/Download/vbmeta${SLOT}_backup_before_oxygenos16.img"
+    if [ ! -f "$BACKUP_VB" ]; then
+        dd if="$VBMETA_DEV" of="$BACKUP_VB" bs=4096 >/dev/null 2>&1 || true
+        ui_print "- Backed up original vbmeta to ${BACKUP_VB}"
+    fi
+    dd if="$VBMETA_DEV" of="$TMPDIR/vbmeta.img" bs=4096 count=1 >/dev/null 2>&1
+    if head -c 4 "$TMPDIR/vbmeta.img" | grep -q "AVB0"; then
+        printf '\x03' | dd of="$TMPDIR/vbmeta.img" bs=1 seek=123 count=1 conv=notrunc >/dev/null 2>&1
+        dd if="$TMPDIR/vbmeta.img" of="$VBMETA_DEV" bs=4096 count=1 conv=notrunc >/dev/null 2>&1 && sync
+        ui_print "- Disabled AVB2 verity & verification flags on vbmeta${SLOT}"
+    fi
+fi
+
+rm -rf "$TMPDIR"
+set_progress 1.00
+
+ui_print " "
+ui_print "================================================"
+ui_print "  Flash Complete! Next Steps:"
+ui_print "  - First install: Wipe -> Format Data -> yes"
+ui_print "  - Root on boot (KernelSU-Next/Magisk) is kept"
+ui_print "  - Tap Reboot -> System"
+ui_print "================================================"
+exit 0

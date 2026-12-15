@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Standard AOSP 8-bit brightness scale (0..255 -> MediaTek Lights HAL -> 0..4095) -->
+    <integer name="config_screenBrightnessSettingMaximum">255</integer>
+    <integer name="config_screenBrightnessSettingMinimum">1</integer>
+    <integer name="config_screenBrightnessDim">5</integer>
+    <integer name="config_screenBrightnessSettingDefault">102</integer>
+    <integer name="config_brightness_ramp_rate_fast">255</integer>
+    <integer name="config_brightness_ramp_rate_slow">60</integer>
+
+    <!-- Disable OLED Always-On Display & instant Power button response on X6833B IPS LCD -->
+    <bool name="config_dozeAlwaysOnDisplayAvailable">false</bool>
+    <bool name="config_dozeAfterScreenOffByDefault">false</bool>
+    <bool name="config_animateScreenLights">false</bool>
+    <bool name="config_powerDecoupleInteractiveModeFromDisplay">false</bool>
+    <bool name="config_supportLongPressPowerWhenNonInteractive">false</bool>
+    <integer name="config_shortPressOnPowerBehavior">1</integer>
+    <integer name="config_longPressOnPowerBehavior">1</integer>
+    <integer name="config_doublePressOnPowerBehavior">0</integer>
+    <integer name="config_triplePressOnPowerBehavior">0</integer>
+    <integer name="config_veryLongPressOnPowerBehavior">0</integer>
+
+    <!-- Stock Infinix Note 30 (X6833B) LCD brightness range -->
+    <item name="config_screenBrightnessSettingDefaultFloat" format="float" type="dimen">0.4</item>
+    <item name="config_screenBrightnessSettingMinimumFloat" format="float" type="dimen">0.004</item>
+    <item name="config_screenBrightnessSettingMaximumFloat" format="float" type="dimen">1.0</item>
+    <item name="config_screenBrightnessDimFloat" format="float" type="dimen">0.02</item>
+
+    <!-- Stock Infinix Note 30 (X6833B) auto-brightness curve -->
+    <array name="config_autoBrightnessDisplayValuesNits" />
+    <integer-array name="config_autoBrightnessLcdBacklightValues">
+        <item>8</item>
+        <item>64</item>
+        <item>98</item>
+        <item>104</item>
+        <item>110</item>
+        <item>116</item>
+        <item>122</item>
+        <item>128</item>
+        <item>134</item>
+        <item>182</item>
+        <item>255</item>
+        <item>255</item>
+        <item>255</item>
+        <item>255</item>
+        <item>255</item>
+        <item>255</item>
+        <item>255</item>
+        <item>255</item>
+    </integer-array>
+    <integer-array name="config_autoBrightnessLevels">
+        <item>128</item>
+        <item>256</item>
+        <item>384</item>
+        <item>512</item>
+        <item>640</item>
+        <item>768</item>
+        <item>896</item>
+        <item>1024</item>
+        <item>2048</item>
+        <item>4096</item>
+        <item>6144</item>
+        <item>8192</item>
+        <item>10240</item>
+        <item>12288</item>
+        <item>14336</item>
+        <item>16384</item>
+        <item>18432</item>
+    </integer-array>
+</resources>

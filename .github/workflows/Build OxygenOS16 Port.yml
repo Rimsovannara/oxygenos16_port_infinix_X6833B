@@ -1,0 +1,390 @@
+name: Build Official OxygenOS 16 Port ROM (X6833B)
+
+on:
+  workflow_dispatch:
+    inputs:
+      donor_device:
+        description: "Official OPLUS device name (default OnePlus Nord CE 5 — MediaTek Dimensity 8350)"
+        required: false
+        default: "OnePlus Nord CE 5"
+        type: string
+      donor_region:
+        description: "OPLUS region (glo / eu / in for OxygenOS 16, cn for ColorOS 16)"
+        required: false
+        default: "glo"
+        type: choice
+        options:
+          - "glo"
+          - "eu"
+          - "in"
+          - "cn"
+      donor_url:
+        description: "Optional direct official OPLUS OTA URL override (leave blank to query live)"
+        required: false
+        default: ""
+        type: string
+      skip_debloat:
+        description: "Skip preloaded third-party del-app trimming"
+        required: false
+        default: false
+        type: boolean
+      performance_build:
+        description: "Use ro.debuggable=0 (retains ro.adb.secure=0 for ADB debugging)"
+        required: false
+        default: true
+        type: boolean
+      erofs_compression:
+        description: "mkfs.erofs compression algorithm (Linux 5.10 supports lz4hc)"
+        required: false
+        default: "lz4hc,9"
+        type: choice
+        options:
+          - "lz4hc,9"
+          - "lz4hc,12"
+      publish_release:
+        description: "Publish to GitHub Releases (+ optional SourceForge mirror)"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  port:
+    name: Port Official OxygenOS 16 (OnePlus Nord CE 5 CPH2719 / A16) -> Infinix Note 30 (X6833B)
+    runs-on: ubuntu-22.04
+
+    env:
+      WORK_DIR: /home/runner/oxygenos16_work
+      TOOLS_DIR: /home/runner/oxygenos16_tools
+      OUT_DIR: /home/runner/oxygenos16_out
+
+    steps:
+      - name: Checkout port repository
+        uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: python3 -B -m unittest discover -s tests -v
+
+      - name: Maximize free disk space
+        run: |
+          df -h
+          mkdir -p "$TOOLS_DIR/build-tools"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          BT_SRC=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$BT_SRC" ] && [ -x "$BT_SRC/aapt2" ]; then
+            cp -a "$BT_SRC/aapt2" "$BT_SRC/zipalign" "$BT_SRC/apksigner" "$TOOLS_DIR/build-tools/"
+            [ -d "$BT_SRC/lib" ] && cp -a "$BT_SRC/lib" "$TOOLS_DIR/build-tools/"
+            [ -d "$BT_SRC/lib64" ] && cp -a "$BT_SRC/lib64" "$TOOLS_DIR/build-tools/"
+            chmod +x "$TOOLS_DIR/build-tools/aapt2" "$TOOLS_DIR/build-tools/zipalign" "$TOOLS_DIR/build-tools/apksigner"
+          fi
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/powershell \
+            /usr/share/swift || true
+          sudo docker image prune -af || true
+          sudo apt-get clean
+          df -h
+
+      - name: Install host tools, oplus-ota, payload-dumper-go, erofs-tools & apktool
+        run: |
+          source config/x6833b.env
+          sudo apt-get update
+          sudo apt-get install -y aria2 curl jq pigz python3 python3-pip unzip zip android-sdk-libsparse-utils
+          pip3 install --no-cache-dir "git+https://github.com/fishing-agents/oplus-ota.git"
+          mkdir -p "$TOOLS_DIR" "$WORK_DIR/raw_imgs" "$WORK_DIR/extracted" "$OUT_DIR"
+
+          curl -fsSL "$PAYLOAD_DUMPER_URL" -o "$TOOLS_DIR/payload-dumper-go.tar.gz"
+          tar -xzf "$TOOLS_DIR/payload-dumper-go.tar.gz" -C "$TOOLS_DIR"
+          chmod +x "$TOOLS_DIR/payload-dumper-go"
+
+          curl -fsSL "$EROFS_TOOLS_URL" -o "$TOOLS_DIR/erofs-tools.zip"
+          unzip -o "$TOOLS_DIR/erofs-tools.zip" -d "$TOOLS_DIR/erofs"
+          find "$TOOLS_DIR/erofs" -type f -name 'extract.erofs' -exec cp {} "$TOOLS_DIR/extract.erofs" \;
+          find "$TOOLS_DIR/erofs" -type f -name 'mkfs.erofs' -exec cp {} "$TOOLS_DIR/mkfs.erofs" \;
+          chmod +x "$TOOLS_DIR/extract.erofs" "$TOOLS_DIR/mkfs.erofs"
+
+          curl -fsSL "https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar" -o "$TOOLS_DIR/apktool.jar"
+          test -s "$TOOLS_DIR/apktool.jar"
+          ls -lh "$TOOLS_DIR"
+
+      - name: Extract official VNDK 31 APEX from Google AOSP reference GSI
+        run: |
+          VNDK_SRC="$WORK_DIR/vndk_src"
+          GSI_URL="https://dl.google.com/developers/android/vic/images/gsi/aosp_arm64-exp-AP3A.241005.015-12366759-3c0ee79d.zip"
+          GSI_SHA256="3c0ee79d0c08977e4e287501f8378d15cdfd763d0f5c65fcf704970150b15bd8"
+          APEX="$WORK_DIR/com.android.vndk.v31.apex"
+          mkdir -p "$VNDK_SRC"
+          aria2c -x 16 -s 16 -k 1M --file-allocation=none --max-tries=5 --retry-wait=5 \
+            -d "$VNDK_SRC" -o gsi.zip "$GSI_URL"
+          echo "${GSI_SHA256}  ${VNDK_SRC}/gsi.zip" | sha256sum --check -
+          unzip -p "$VNDK_SRC/gsi.zip" system.img > "$VNDK_SRC/system.img"
+          debugfs -R "dump /system/system_ext/apex/com.android.vndk.v31.apex $APEX" "$VNDK_SRC/system.img"
+          test -s "$APEX"
+          rm -rf "$VNDK_SRC"
+          sha256sum "$APEX"
+
+      - name: Resolve live official OxygenOS 16 / ColorOS 16 OTA URL and download
+        run: |
+          source config/x6833b.env
+          DEV="${{ inputs.donor_device || '' }}"
+          REG="${{ inputs.donor_region || '' }}"
+          URL="${{ inputs.donor_url || '' }}"
+          [ -z "$DEV" ] && DEV="$DONOR_DEVICE"
+          [ -z "$REG" ] && REG="$DONOR_REGION"
+
+          if [ -z "$URL" ]; then
+            META=$(oplus-ota query "$DEV" -r "$REG" -a "$DONOR_ANDROID" --json)
+            echo "$META"
+            URL=$(echo "$META" | jq -r '.url')
+            VER=$(echo "$META" | jq -r '.version' | tr -cd 'A-Za-z0-9._-')
+            if [ -z "$URL" ] || [ "$URL" = "null" ]; then
+              echo "::error::Failed to resolve official OPLUS OTA URL for $DEV ($REG, A$DONOR_ANDROID)"
+              exit 1
+            fi
+          else
+            VER="${DONOR_CODENAME}_16.0_Custom"
+          fi
+          echo "DONOR_VER=$VER" >> "$GITHUB_ENV"
+          echo "Downloading official OPLUS OTA ($VER)..."
+          aria2c -x 16 -s 16 -k 1M --file-allocation=none --max-tries=5 --retry-wait=5 -d "$WORK_DIR" -o donor.zip "$URL"
+          python3 -c "
+          with open('$WORK_DIR/donor.zip','rb') as f:
+              sig = f.read(4)
+          assert sig == b'PK\x03\x04', f'Not a valid ZIP file: {sig!r}'
+          print('Verified real ZIP magic PK\\x03\\x04')
+          "
+          ls -lh "$WORK_DIR/donor.zip"
+          df -h
+
+      - name: Extract system, product, system_ext, and all OPlus my_* partitions from payload.bin
+        run: |
+          AVAILABLE=$("$TOOLS_DIR/payload-dumper-go" -l "$WORK_DIR/donor.zip" || true)
+          echo "$AVAILABLE"
+          PARTS="system,product,system_ext"
+          for opt in my_product my_stock my_heytap my_region my_carrier my_bigball my_manifest my_engineering my_preload my_company; do
+            if echo "$AVAILABLE" | grep -qw "$opt"; then
+              PARTS="${PARTS},${opt}"
+            fi
+          done
+          echo "Extracting partitions: ${PARTS}"
+          "$TOOLS_DIR/payload-dumper-go" \
+            -c "$(nproc --all)" \
+            -p "$PARTS" \
+            -o "$WORK_DIR/raw_imgs" \
+            "$WORK_DIR/donor.zip"
+          rm -f "$WORK_DIR/donor.zip"
+          ls -lh "$WORK_DIR/raw_imgs"
+          df -h
+
+      - name: Unpack donor images (EROFS or EXT4) with full metadata
+        run: |
+          for IMG in "$WORK_DIR/raw_imgs"/*.img; do
+            [ -f "$IMG" ] || continue
+            part=$(basename "$IMG" .img)
+            python3 scripts/unpack_image.py \
+              --image "$IMG" \
+              --part "$part" \
+              --out-dir "$WORK_DIR/extracted" \
+              --extract-erofs "$TOOLS_DIR/extract.erofs"
+            rm -f "$IMG"
+          done
+          echo "=== Donor SELinux mappings ==="
+          ls -la "$WORK_DIR/extracted/system/system/etc/selinux/mapping/" || true
+          echo "=== Donor 32-bit check ==="
+          ls -la "$WORK_DIR/extracted/system/system/bin/app_process"* || true
+          df -h
+
+      - name: Apply Official OxygenOS 16 -> Infinix Note 30 (X6833B) port patches
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ inputs.skip_debloat }}" = "true" ]; then
+            EXTRA_ARGS="--skip-debloat"
+          fi
+          if [ "${{ inputs.performance_build }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --performance-build"
+          fi
+          python3 scripts/port_oxygenos16.py \
+            --work-dir "$WORK_DIR/extracted" \
+            --repo-dir "${GITHUB_WORKSPACE}" \
+            --build-tools-dir "$TOOLS_DIR/build-tools" \
+            --apktool-jar "$TOOLS_DIR/apktool.jar" \
+            --vndk31-apex "$WORK_DIR/com.android.vndk.v31.apex" \
+            --donor-version "${DONOR_VER}" \
+            $EXTRA_ARGS
+          rm -f "$WORK_DIR/com.android.vndk.v31.apex"
+          cat "$WORK_DIR/extracted/port_report.json"
+          for req in \
+            "$WORK_DIR/extracted/product/overlay/X6833BFrameworkResOverlay.apk" \
+            "$WORK_DIR/extracted/system/system/etc/init/init.x6833b_oxygenos16.rc" \
+            "$WORK_DIR/extracted/system_ext/apex/com.android.vndk.v31.apex" \
+            "$WORK_DIR/extracted/system/system/etc/selinux/mapping/31.0.cil"; do
+            if [ ! -f "$req" ]; then
+              echo "::error::Missing required ported asset: $req"
+              exit 1
+            fi
+          done
+
+      - name: Repack EROFS images and verify permissions, SELinux, and super budget
+        run: |
+          source config/x6833b.env
+          mkdir -p "$WORK_DIR/repacked"
+          (
+            cd "$WORK_DIR/extracted"
+            sha256sum system/system/build.prop system/system/etc/init/init.x6833b_oxygenos16.rc system/system/etc/selinux/mapping/31.0.cil > "$WORK_DIR/system.sha256"
+            sha256sum product/etc/build.prop product/overlay/X6833BFrameworkResOverlay.apk > "$WORK_DIR/product.sha256"
+            sha256sum system_ext/etc/build.prop system_ext/apex/com.android.vndk.v31.apex > "$WORK_DIR/system_ext.sha256"
+          )
+          COMP="${{ inputs.erofs_compression || 'lz4hc,9' }}"
+          for part in system product system_ext; do
+            MP=$(cat "$WORK_DIR/extracted/config/${part}_mount_point" 2>/dev/null || echo "/${part}")
+            echo "Repacking ${part}.img (EROFS -z${COMP}, --mount-point=${MP})..."
+            "$TOOLS_DIR/mkfs.erofs" \
+              -z"${COMP}" \
+              -T 1230768000 \
+              --mount-point="${MP}" \
+              --fs-config-file="$WORK_DIR/extracted/config/${part}_fs_config" \
+              --file-contexts="$WORK_DIR/extracted/config/${part}_file_contexts" \
+              "$WORK_DIR/repacked/${part}.img" \
+              "$WORK_DIR/extracted/${part}"
+            rm -rf "$WORK_DIR/extracted/${part}"
+          done
+
+          echo "Verifying repacked EROFS images..."
+          mkdir -p "$WORK_DIR/verify_sys"
+          "$TOOLS_DIR/extract.erofs" -i "$WORK_DIR/repacked/system.img" -o "$WORK_DIR/verify_sys" -x
+          (cd "$WORK_DIR/verify_sys" && sha256sum --check "$WORK_DIR/system.sha256")
+          if ! grep -Eq '(^|/)system/bin/init[[:space:]]+0[[:space:]]+[0-9]+[[:space:]]+0?755' "$WORK_DIR/verify_sys/config/system_fs_config"; then
+            echo "::error::Repacked system.img has broken /system/bin/init permissions!"
+            exit 1
+          fi
+          if ! grep -Eq '(^|/)system/bin/init[[:space:]]+u:object_r:init_exec:s0' "$WORK_DIR/verify_sys/config/system_file_contexts"; then
+            echo "::error::Repacked system.img has broken /system/bin/init SELinux context!"
+            exit 1
+          fi
+          rm -rf "$WORK_DIR/verify_sys"
+
+          for part in product system_ext; do
+            mkdir -p "$WORK_DIR/verify_part"
+            "$TOOLS_DIR/extract.erofs" -i "$WORK_DIR/repacked/${part}.img" -o "$WORK_DIR/verify_part" -x
+            (cd "$WORK_DIR/verify_part" && sha256sum --check "$WORK_DIR/${part}.sha256")
+            rm -rf "$WORK_DIR/verify_part"
+          done
+
+          SYSTEM_SIZE=$(stat -c%s "$WORK_DIR/repacked/system.img")
+          PRODUCT_SIZE=$(stat -c%s "$WORK_DIR/repacked/product.img")
+          SYSTEM_EXT_SIZE=$(stat -c%s "$WORK_DIR/repacked/system_ext.img")
+          TOTAL_PORT=$((SYSTEM_SIZE + PRODUCT_SIZE + SYSTEM_EXT_SIZE))
+          MAX_ALLOWED=$((TARGET_MAIN_GROUP_SIZE - TARGET_VENDOR_RESERVE))
+          echo "Total ported logical images: ${TOTAL_PORT} B ($((TOTAL_PORT / 1048576)) MiB)"
+          echo "X6833B super budget: ${MAX_ALLOWED} B ($((MAX_ALLOWED / 1048576)) MiB)"
+          if [ "$TOTAL_PORT" -gt "$MAX_ALLOWED" ]; then
+            echo "::error::Ported images (${TOTAL_PORT} B) exceed X6833B super budget (${MAX_ALLOWED} B)!"
+            exit 1
+          fi
+
+          cat > "$WORK_DIR/repacked/partitions.env" <<EOF
+          SYSTEM_SIZE=${SYSTEM_SIZE}
+          PRODUCT_SIZE=${PRODUCT_SIZE}
+          SYSTEM_EXT_SIZE=${SYSTEM_EXT_SIZE}
+          EOF
+
+      - name: Build recovery-flashable dynamic partition ZIP
+        run: |
+          source config/x6833b.env
+          STAGE="$WORK_DIR/zip_stage"
+          mkdir -p "$STAGE/images"
+          cp -r installer/META-INF "$STAGE/"
+          chmod +x "$STAGE/META-INF/com/google/android/update-binary"
+          cp "$WORK_DIR/repacked/partitions.env" "$STAGE/images/"
+          cp "$WORK_DIR/extracted/port_report.json" "$STAGE/port_report.json"
+
+          for part in system product system_ext; do
+            pigz -6 -c "$WORK_DIR/repacked/${part}.img" > "$STAGE/images/${part}.img.gz"
+            rm -f "$WORK_DIR/repacked/${part}.img"
+          done
+
+          REG="${{ inputs.donor_region || 'glo' }}"
+          PREFIX="OxygenOS16"
+          [ "$REG" = "cn" ] && PREFIX="ColorOS16"
+          ZIP_NAME="${PREFIX}-${DONOR_VER}-X6833B-Port-r${GITHUB_RUN_NUMBER}.zip"
+          (cd "$STAGE" && zip -0 -r "$OUT_DIR/$ZIP_NAME" META-INF images port_report.json)
+          ls -lh "$OUT_DIR/$ZIP_NAME"
+          (cd "$OUT_DIR" && sha256sum "$ZIP_NAME" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+
+      - name: Upload single unsplit ZIP to SourceForge FRS (optional)
+        if: ${{ inputs.publish_release != false }}
+        continue-on-error: true
+        env:
+          SF_USERNAME: ${{ secrets.SF_USERNAME }}
+          SF_PROJECT: ${{ secrets.SF_PROJECT }}
+          SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
+        run: |
+          source config/x6833b.env
+          if [ -z "$SF_USERNAME" ] || [ -z "$SF_PROJECT" ] || [ -z "$SF_SSH_KEY" ]; then
+            echo "SourceForge secrets not configured; skipping."
+            exit 0
+          fi
+          sudo apt-get install -y -qq rsync openssh-client
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SF_SSH_KEY" | tr -d '\r' > ~/.ssh/sf_key
+          chmod 600 ~/.ssh/sf_key
+          ssh-keyscan -H frs.sourceforge.net >> ~/.ssh/known_hosts 2>/dev/null
+          DEST_PATH="/home/frs/project/${SF_PROJECT}/${SF_SUBDIR}/"
+          cp "$OUT_DIR/SHA256SUMS.txt" "$OUT_DIR/${ZIP_NAME}.sha256"
+          rsync -avP --timeout=120 \
+            -e "ssh -i ~/.ssh/sf_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30" \
+            "$OUT_DIR/$ZIP_NAME" "$OUT_DIR/${ZIP_NAME}.sha256" \
+            "${SF_USERNAME}@frs.sourceforge.net:${DEST_PATH}"
+          echo "SF_URL=https://sourceforge.net/projects/${SF_PROJECT}/files/${SF_SUBDIR}/${ZIP_NAME}/download" >> "$GITHUB_ENV"
+
+      - name: Publish to GitHub Releases
+        if: ${{ inputs.publish_release != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="oos16-r${GITHUB_RUN_NUMBER}"
+          ZIP_PATH="$OUT_DIR/$ZIP_NAME"
+          SZ=$(stat -c%s "$ZIP_PATH")
+          ASSETS_DIR="$OUT_DIR/release_assets"
+          mkdir -p "$ASSETS_DIR"
+          cp "$OUT_DIR/SHA256SUMS.txt" "$ASSETS_DIR/"
+          cp "$WORK_DIR/extracted/port_report.json" "$ASSETS_DIR/"
+
+          if [ "$SZ" -gt 2040109465 ]; then
+            split -b 1900M -d -a 3 "$ZIP_PATH" "$ASSETS_DIR/${ZIP_NAME}."
+            (cd "$ASSETS_DIR" && sha256sum "${ZIP_NAME}".* >> SHA256SUMS.txt)
+            NOTE="Reassemble parts with \`cat ${ZIP_NAME}.* > ${ZIP_NAME}\` before flashing."
+          else
+            cp "$ZIP_PATH" "$ASSETS_DIR/"
+            NOTE="Flash \`${ZIP_NAME}\` directly in OrangeFox, PBRP, SHRP, TWRP, or MultiBoot ROM Installer."
+          fi
+
+          cat > "$OUT_DIR/release_notes.md" <<EOF
+          ## Official OxygenOS 16 Port (${DONOR_VER}) for Infinix Note 30 (X6833B)
+
+          Built 100% directly from official OPLUS OTA servers (\`OnePlus Nord CE 5 CPH2719\` / MediaTek / Android 16) — zero third-party repacks.
+
+          - **Donor Version:** \`${DONOR_VER}\` (Android 16)
+          - **Target:** Infinix Note 30 (\`X6833B\` / Helio G99 \`MT6789\` / Stock Android 12 \`VNDK 31\` vendor)
+          - **Archive Size:** $((SZ / 1048576)) MiB
+          - **Flash Note:** ${NOTE}
+          EOF
+          sed -i 's/^          //' "$OUT_DIR/release_notes.md"
+          if [ -n "${SF_URL:-}" ]; then
+            echo "- **Direct Mirror (SourceForge):** [Download ${ZIP_NAME}](${SF_URL})" >> "$OUT_DIR/release_notes.md"
+          fi
+
+          gh release create "$TAG" "$ASSETS_DIR"/* \
+            --title "Official OxygenOS 16 (${DONOR_VER}) — X6833B r${GITHUB_RUN_NUMBER}" \
+            --notes-file "$OUT_DIR/release_notes.md"

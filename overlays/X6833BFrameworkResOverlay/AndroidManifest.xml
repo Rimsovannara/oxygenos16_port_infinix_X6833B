@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.infinix.x6833b.aosp.overlay"
+    coreApp="true">
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="true"
+        android:priority="9999" />
+    <application
+        android:hasCode="false"
+        android:extractNativeLibs="false" />
+</manifest>

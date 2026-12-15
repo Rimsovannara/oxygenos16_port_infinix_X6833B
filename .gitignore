@@ -1,0 +1,7 @@
+work/
+out/
+*.zip
+*.img
+*.img.gz
+__pycache__/
+.DS_Store
