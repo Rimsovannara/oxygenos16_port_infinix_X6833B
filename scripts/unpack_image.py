@@ -63,7 +63,25 @@ def read_selinux_ctx(path: Path) -> str:
     return "u:object_r:system_file:s0"
 
 
-def unpack_ext4(img_path: Path, part: str, out_dir: Path) -> None:
+def unpack_ext4(img_path: Path, part: str, out_dir: Path, owner_uid: int | None = None, owner_gid: int | None = None) -> None:
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        uid, gid = os.getuid(), os.getgid()
+        subprocess.run(
+            [
+                "sudo",
+                "python3",
+                str(Path(__file__).resolve()),
+                "--image", str(img_path),
+                "--part", part,
+                "--out-dir", str(out_dir),
+                "--extract-erofs", "/bin/true",
+                "--owner-uid", str(uid),
+                "--owner-gid", str(gid),
+            ],
+            check=True,
+        )
+        return
+
     part_dir = out_dir / part
     cfg_dir = out_dir / "config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -76,7 +94,7 @@ def unpack_ext4(img_path: Path, part: str, out_dir: Path) -> None:
 
     with tempfile.TemporaryDirectory(prefix=f"mnt_{part}_") as mnt_tmp:
         mnt = Path(mnt_tmp)
-        subprocess.run(["sudo", "mount", "-o", "loop,ro", str(img_path), str(mnt)], check=True)
+        subprocess.run(["mount", "-o", "loop,ro", str(img_path), str(mnt)], check=True)
         try:
             fs_lines: list[str] = []
             fc_lines: list[str] = []
@@ -92,7 +110,7 @@ def unpack_ext4(img_path: Path, part: str, out_dir: Path) -> None:
 
             ere_special = re.compile(r"([.\\+*?\[\]^$(){}|])")
 
-            # Collect full metadata directly from mounted EXT4 before copying
+            # Collect full metadata directly from mounted EXT4 as root (sees 0750 /system/bin & caps!)
             for cur_root, dirs, files in os.walk(mnt, followlinks=False):
                 dirs.sort()
                 files.sort()
@@ -113,26 +131,22 @@ def unpack_ext4(img_path: Path, part: str, out_dir: Path) -> None:
                     fc_pat = "/" + ere_special.sub(r"\\\1", key.lstrip("/"))
                     fc_lines.append(f"{fc_pat} {read_selinux_ctx(sp)}")
 
-            # Copy tree without requiring root ownership in extracted work dir
-            subprocess.run(
-                ["sudo", "cp", "-a", f"{mnt}/.", str(part_dir)],
-                check=True,
-            )
+            subprocess.run(["cp", "-a", f"{mnt}/.", str(part_dir)], check=True)
             lf = part_dir / "lost+found"
             if lf.exists():
-                subprocess.run(["sudo", "rm", "-rf", str(lf)], check=True)
-            uid, gid = os.getuid(), os.getgid()
-            subprocess.run(["sudo", "chown", "-R", f"{uid}:{gid}", str(part_dir)], check=True)
+                shutil.rmtree(lf)
         finally:
-            subprocess.run(["sudo", "umount", str(mnt)], check=True)
+            subprocess.run(["umount", str(mnt)], check=True)
 
     (cfg_dir / f"{part}_fs_config").write_text("\n".join(fs_lines) + "\n", encoding="utf-8")
     (cfg_dir / f"{part}_file_contexts").write_text("\n".join(fc_lines) + "\n", encoding="utf-8")
     (cfg_dir / f"{part}_mount_point").write_text(mount_point + "\n", encoding="utf-8")
+    if owner_uid is not None and owner_gid is not None:
+        subprocess.run(["chown", "-R", f"{owner_uid}:{owner_gid}", str(part_dir), str(cfg_dir)], check=True)
     print(f"[unpack_image] Unpacked EXT4 {part}.img -> {part_dir} ({len(fs_lines)} entries, mp={mount_point})", flush=True)
 
 
-def unpack_image(img_path: Path, part: str, out_dir: Path, extract_erofs: Path) -> str:
+def unpack_image(img_path: Path, part: str, out_dir: Path, extract_erofs: Path, owner_uid: int | None = None, owner_gid: int | None = None) -> str:
     fs_type = detect_fs_type(img_path)
     tmp_raw: Path | None = None
     src_img = img_path
@@ -147,7 +161,6 @@ def unpack_image(img_path: Path, part: str, out_dir: Path, extract_erofs: Path) 
         if fs_type == "erofs":
             out_dir.mkdir(parents=True, exist_ok=True)
             subprocess.run([str(extract_erofs), "-i", str(src_img), "-o", str(out_dir), "-x"], check=True)
-            # extract.erofs names output after image stem; normalize if tmp_raw was used
             if tmp_raw is not None:
                 raw_stem = tmp_raw.stem
                 if (out_dir / raw_stem).exists() and raw_stem != part:
@@ -161,7 +174,7 @@ def unpack_image(img_path: Path, part: str, out_dir: Path, extract_erofs: Path) 
             print(f"[unpack_image] Unpacked EROFS {part}.img -> {out_dir / part}", flush=True)
             return "erofs"
         if fs_type == "ext4":
-            unpack_ext4(src_img, part, out_dir)
+            unpack_ext4(src_img, part, out_dir, owner_uid=owner_uid, owner_gid=owner_gid)
             return "ext4"
         raise RuntimeError(f"Unsupported or unrecognized filesystem for {img_path}: {fs_type}")
     finally:
@@ -175,8 +188,10 @@ def main() -> None:
     ap.add_argument("--part", required=True)
     ap.add_argument("--out-dir", required=True, type=Path)
     ap.add_argument("--extract-erofs", required=True, type=Path)
+    ap.add_argument("--owner-uid", type=int, default=None)
+    ap.add_argument("--owner-gid", type=int, default=None)
     args = ap.parse_args()
-    unpack_image(args.image, args.part, args.out_dir, args.extract_erofs)
+    unpack_image(args.image, args.part, args.out_dir, args.extract_erofs, owner_uid=args.owner_uid, owner_gid=args.owner_gid)
 
 
 if __name__ == "__main__":
