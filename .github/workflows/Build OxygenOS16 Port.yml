@@ -57,7 +57,7 @@ permissions:
 jobs:
   port:
     name: Port Official OxygenOS 16 (OnePlus Nord CE 5 CPH2719 / A16) -> Infinix Note 30 (X6833B)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
 
     env:
       WORK_DIR: /home/runner/oxygenos16_work
@@ -99,8 +99,9 @@ jobs:
         run: |
           source config/x6833b.env
           sudo apt-get update
-          sudo apt-get install -y aria2 curl jq pigz python3 python3-pip unzip zip android-sdk-libsparse-utils
-          pip3 install --no-cache-dir "git+https://github.com/fishing-agents/oplus-ota.git"
+          sudo apt-get install -y aria2 curl jq pigz python3 python3-venv unzip zip android-sdk-libsparse-utils
+          python3 -m venv "$TOOLS_DIR/oplus_venv"
+          "$TOOLS_DIR/oplus_venv/bin/pip" install --no-cache-dir "git+https://github.com/fishing-agents/oplus-ota.git"
           mkdir -p "$TOOLS_DIR" "$WORK_DIR/raw_imgs" "$WORK_DIR/extracted" "$OUT_DIR"
 
           curl -fsSL "$PAYLOAD_DUMPER_URL" -o "$TOOLS_DIR/payload-dumper-go.tar.gz"
@@ -143,7 +144,7 @@ jobs:
           [ -z "$REG" ] && REG="$DONOR_REGION"
 
           if [ -z "$URL" ]; then
-            META=$(oplus-ota query "$DEV" -r "$REG" -a "$DONOR_ANDROID" --json)
+            META=$("$TOOLS_DIR/oplus_venv/bin/oplus-ota" query "$DEV" -r "$REG" -a "$DONOR_ANDROID" --json)
             echo "$META"
             URL=$(echo "$META" | jq -r '.url')
             VER=$(echo "$META" | jq -r '.version' | tr -cd 'A-Za-z0-9._-')
