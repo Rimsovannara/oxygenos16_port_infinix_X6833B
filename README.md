@@ -23,11 +23,11 @@
 
 ## Quick Flash Guide
 
-1. Download the latest ZIP from [**Releases**](https://github.com/Rimsovannara/oxygenos16_port_infinix_X6833B/releases/latest).
+1. Download all split `.zip.000`–`.zip.002` parts from [**Releases**](https://github.com/Rimsovannara/oxygenos16_port_infinix_X6833B/releases/latest) and join them (`cat *.zip.* > OxygenOS16-X6833B.zip` or 7-Zip).
 2. Boot **OrangeFox / PBRP / SHRP / TWRP**.
 3. Flash the ZIP (updates `system`, `product`, `system_ext` on the active slot only — stock `vendor` and `boot` are untouched).
 4. First install: **Wipe → Format Data → `yes`**.
-5. Tap **Reboot → System**.
+5. Tap **Reboot → System**. *(Tip: on MultiBoot first boot, press Power OFF → ON once if touch needs `NVT-ts` wake.)*
 
 ---
 
