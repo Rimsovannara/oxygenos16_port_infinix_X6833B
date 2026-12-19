@@ -40,3 +40,7 @@
 - **OPLUS Hardware Fixes:** Applies `lib_inputflingerEx.so` Power-button hang fix, `services.jar` IPS LCD backlight patch, signed `X6833BFrameworkResOverlay.apk` (12-bit IPS LCD curve, AOD off), `460 DPI`, true 120 Hz pacing, and NXP HIDL 1.2 NFC fix.
 
 </details>
+
+---
+
+*Ported, maintained, and live-verified on real `X6833B` hardware by **RimSovannra**.*
